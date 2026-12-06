@@ -108,6 +108,17 @@ textarea{min-height:96px;resize:vertical}
 .hr{display:flex;align-items:center;gap:14px}
 .menu{width:30px;height:30px;border:0;background:none;padding:0;display:grid;place-items:center;color:var(--mute);cursor:pointer}
 .hide{display:none}
+.find{display:grid;gap:0;margin-top:10px}
+.res{display:flex;gap:12px;align-items:flex-start;padding:10px 14px;border-bottom:1px solid var(--hair);cursor:pointer}
+.res:last-child{border:0}
+input[type=search]::-webkit-search-cancel-button{filter:grayscale(1);opacity:.45}
+.res .tile{width:48px;height:32px;border-radius:9px;box-shadow:none}
+.res .w{flex:1;min-width:0}
+.res .ch{font-size:11.5px;color:var(--mute);font-variant-numeric:tabular-nums}
+.res .ch b{color:var(--ink);font-weight:500;margin-right:6px}
+.res .ch .lv{color:var(--live);font-weight:600;letter-spacing:.08em;text-transform:uppercase;font-size:10px;margin-left:6px}
+.res .t{font:400 15.5px/1.3 var(--serif);margin-top:2px}
+.res .m{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:3px;font-size:12px;color:var(--mute)}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
@@ -115,7 +126,7 @@ textarea{min-height:96px;resize:vertical}
 <div class="wrap">
   <div class="hero">
     <div><div class="eyebrow" id="date"></div><h1>Guia <em>TV</em></h1></div>
-    <div class="hr"><div class="clock" id="clock"></div><button class="menu" id="menu" aria-label="Menu"></button></div>
+    <div class="hr"><div class="clock" id="clock"></div><button class="menu" id="find" aria-label="Procurar"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg></button><button class="menu" id="menu" aria-label="Menu"></button></div>
   </div>
   <div class="rule"></div>
   <div id="v-now">
@@ -123,6 +134,7 @@ textarea{min-height:96px;resize:vertical}
     <div class="list" id="list"></div>
   </div>
   <div id="v-set" class="hide"></div>
+  <div id="v-find" class="hide"></div>
 </div>
 
 
@@ -232,7 +244,7 @@ let data = {channels:[],programmes:{},generated:0};
 let byId = {};
 let order = [];
 try { order = JSON.parse(localStorage.getItem('order')||'[]'); } catch(e){}
-let open = null, tab = 'now', importMsg = '', q = '';
+let open = null, tab = 'now', importMsg = '', q = '', fq = '';
 const save = () => { try{ localStorage.setItem('order', JSON.stringify(order)); }catch(e){} };
 
 function matchList(lines){
@@ -267,10 +279,12 @@ async function load(){
 function render(){
   $('#v-now').classList.toggle('hide', tab!=='now');
   $('#v-set').classList.toggle('hide', tab!=='set');
+  $('#v-find').classList.toggle('hide', tab!=='find');
+  $('#find').classList.toggle('hide', tab!=='now');
   $('#menu').innerHTML = tab==='now'
     ? '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4 8h16M4 16h16"/></svg>'
     : '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>';
-  if(tab==='now') renderNow(); else renderSet();
+  if(tab==='now') renderNow(); else if(tab==='find') renderFind(); else renderSet();
 }
 
 function logoFail(img){ const s=document.createElement('span'); s.textContent=img.alt; img.replaceWith(s); }
@@ -358,6 +372,52 @@ function renderNow(){
   document.querySelectorAll('.head').forEach(r=>r.onclick=()=>{ open = open===r.dataset.id ? null : r.dataset.id; renderNow(); });
 }
 
+function findResults(){
+  const words = norm(fq).split(' ').filter(Boolean);
+  if(!words.length || norm(fq).length<2) return null;
+  const now = Date.now()/1000, end = midnight(4), out = [];
+  order.forEach((id,i)=>{
+    (data.programmes[id]||[]).forEach(p=>{
+      if(p[1]<=now || p[0]>=end) return;
+      const t = norm(p[2]);
+      if(!words.every(w=>t.includes(w))) return;
+      const last = out[out.length-1];
+      // episódios seguidos do mesmo programa no mesmo canal ficam numa só linha
+      if(last && last[1]===id && last[0][2]===p[2] && p[0]-last[3]<=120){ last[3]=p[1]; last[4]++; }
+      else out.push([p,id,i,p[1],1]);
+    });
+  });
+  return out.sort((a,b)=>a[0][0]-b[0][0] || a[2]-b[2]);
+}
+
+function renderFind(){
+  const r = findResults(), now = Date.now()/1000;
+  let h = '';
+  if(r===null) h = '<div class="empty" style="padding:36px 20px">Escreve o nome de um programa, filme ou série.<br>Procuro nos teus canais até '+dayLabel(midnight(3)).toLowerCase()+'.</div>';
+  else if(!r.length) h = '<div class="empty" style="padding:36px 20px">Não encontrei nada nos próximos dias.</div>';
+  else {
+    const groups = [];
+    r.slice(0,120).forEach(x=>{ const l = dayLabel(Math.max(x[0][0],now)); if(!groups.length||groups[groups.length-1][0]!==l) groups.push([l,[]]); groups[groups.length-1][1].push(x); });
+    h = '<div class="msg" style="margin:4px 2px 0">'+r.length+' resultado'+(r.length>1?'s':'')+(r.length>120?' (a mostrar 120)':'')+'</div>'
+      + groups.map(([l,items])=>'<div class="sec" style="margin:18px 0 8px">'+l+'</div><div class="panel">'+items.map(([p,id,i,stop,n])=>{
+        const c = byId[id], m = metaHTML(p), rt = imdbHTML(p), live = p[0]<=now;
+        return '<div class="res" data-go="'+esc(id)+'">'+tileHTML(c)+'<div class="w"><div class="ch"><b>'+hhmm(p[0])+(n>1?'–'+hhmm(stop):'')+'</b>'+esc(c.name)+' · '+(i+1)+(live?'<span class="lv">A dar</span>':'')+'</div>'
+          + '<div class="t">'+esc(p[2])+(n>1?' <span style="font:12px var(--sans);color:var(--mute)">· '+n+' episódios</span>':'')+'</div>'+((m||rt)?'<div class="m">'+rt+(m?'<span>'+m+'</span>':'')+'</div>':'')+'</div></div>';
+      }).join('')+'</div>').join('');
+  }
+  if(!$('#fq')){
+    $('#v-find').innerHTML = '<div class="sec" style="font:400 22px var(--serif);letter-spacing:0;text-transform:none;color:var(--ink);margin-top:18px">Procurar</div>'
+      + '<input type="search" id="fq" placeholder="Ex.: Gladiador, MasterChef, Benfica…" autocomplete="off" value="'+esc(fq)+'"><div id="fres"></div>';
+    $('#fq').oninput = e=>{ fq = e.target.value; renderFind(); };
+  }
+  $('#fres').innerHTML = h;
+  document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>{
+    open = b.dataset.go; tab = 'now'; render();
+    const el = document.querySelector('.head[data-id="'+CSS.escape(open)+'"]');
+    if(el) el.scrollIntoView({block:'start'}); 
+  });
+}
+
 function renderSet(){
   const sel = new Set(order);
   const nq = norm(q);
@@ -400,6 +460,7 @@ function renderSet(){
 }
 
 $('#menu').onclick = ()=>{ tab = tab==='now' ? 'set' : 'now'; render(); window.scrollTo(0,0); };
+$('#find').onclick = ()=>{ tab = 'find'; render(); window.scrollTo(0,0); setTimeout(()=>$('#fq')&&$('#fq').focus(),50); };
 setInterval(()=>{ if(tab==='now') renderNow(); }, 30000);
 document.addEventListener('visibilitychange', ()=>{ if(!document.hidden){ load(); } });
 load();
